@@ -7,6 +7,8 @@
 #include "proc.h"
 #include "vm.h"
 
+extern struct proc proc[NPROC];
+
 uint64
 sys_exit(void)
 {
@@ -106,4 +108,52 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+uint64
+sys_getpinfo(void)
+{
+  uint64 addr;
+  struct proc *p;
+  struct pstat *st;                             // Pointer, not a stack variable
+  int i = 0;
+
+  argaddr(0, &addr);                            // Get user pointer
+
+  st = (struct pstat*)kalloc();                 // Allocate memory from heap
+  if(st == 0)                                   // Check if allocation failed
+    return -1;
+
+  for(p = proc; p < &proc[NPROC]; p++){
+    acquire(&p->lock);
+    if(p->state != UNUSED){
+      st->inuse[i] = 1;                         // Use -> instead of .
+      st->pid[i] = p->pid;
+      st->priority[i] = p->priority;
+      st->state[i] = p->state;
+      st->size[i] = p->sz;
+      
+      if(p->parent)
+        st->ppid[i] = p->parent->pid;
+      else
+        st->ppid[i] = 0;
+
+      safestrcpy(st->name[i], p->name, 16);
+      
+      for(int j=0; j<4; j++)
+        st->ticks[i][j] = p->tick_history[j];
+    } else {
+      st->inuse[i] = 0;
+    }
+    release(&p->lock);
+    i++;
+  }
+
+  if(copyout(myproc()->pagetable, addr, (char*)st, sizeof(*st)) < 0){
+    kfree(st);                                  // Free memory on error
+    return -1;
+  }
+
+  kfree(st);                                    // Free memory on success
+  return 0;
 }

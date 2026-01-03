@@ -95,6 +95,12 @@ struct proc {
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 
+  int priority;                                 //current priority level
+  int ticks;                                    //ticks used in current priority
+  int wait_ticks;                               //ticks spent waiting runable
+  int tick_history[4];
+  int wait_time;               // Time spent waiting (for aging)
+  int q_ticks;                 // Ticks used in current quantum
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack
   uint64 sz;                   // Size of process memory (bytes)
@@ -104,4 +110,15 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+};
+
+struct pstat {
+  int inuse[NPROC];                             //whether this slot is active
+  int pid[NPROC];                               //pid of the process
+  int ppid[NPROC];                              //parent pid
+  int priority[NPROC];                          //current priority level
+  int state[NPROC];                             //process state
+  uint64 size[NPROC];                           //process memory size
+  char name[NPROC][16];                         //process name
+  int ticks[NPROC][4];
 };

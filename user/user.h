@@ -1,6 +1,17 @@
 #define SBRK_ERROR ((char *)-1)
-
+#include "kernel/param.h"
 struct stat;
+
+struct pstat {
+  int inuse[NPROC];                             //whether this slot is active
+  int pid[NPROC];                               //pid of the process
+  int ppid[NPROC];                              //parent pid
+  int priority[NPROC];                          //current priority level
+  int state[NPROC];                             //process state
+  uint64 size[NPROC];                           //process memory size
+  char name[NPROC][16];                         //process name
+  int ticks[NPROC][4];                          //ticks consumed at each priority
+};
 
 // system calls
 int fork(void);
@@ -24,6 +35,7 @@ int getpid(void);
 char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
+int getpinfo(struct pstat*);                    //prototype
 
 // ulib.c
 int stat(const char*, struct stat*);

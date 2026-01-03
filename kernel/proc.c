@@ -124,7 +124,11 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-
+  p->priority = 0;              // Start at highest priority
+  p->q_ticks = 0;               // Reset quantum ticks
+  p->wait_time = 0;             // Reset wait time
+  for(int i = 0; i < 4; i++)    // Clear tick history
+    p->tick_history[i] = 0;
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
     freeproc(p);
@@ -426,35 +430,43 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+  int prio;
 
   c->proc = 0;
   for(;;){
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
+    // Avoid deadlock by enabling interrupts.
     intr_on();
-    intr_off();
 
     int found = 0;
-    for(p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if(p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
 
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+    // Loop through priorities from 0 (highest) to 3 (lowest)
+    for(prio = 0; prio < 4; prio++) {
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        
+        // Find a runnable process at the current priority level
+        if(p->state == RUNNABLE && p->priority == prio) {
+          p->state = RUNNING;
+          c->proc = p;
+          
+          swtch(&c->context, &p->context);
+
+          // Process is done running for now.
+          c->proc = 0;
+          release(&p->lock);
+          
+          found = 1;
+          
+          // Restart search from Priority 0!
+          // If a high-priority process became runnable while we were running
+          // this one, we must pick it up immediately.
+          goto restart_search;
+        }
+        release(&p->lock);
       }
-      release(&p->lock);
     }
+
+restart_search:
     if(found == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
@@ -686,5 +698,47 @@ procdump(void)
       state = "???";
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
+  }
+}
+
+void
+update_time()
+{
+  struct proc *p;
+  
+  // 1. Update the currently running process
+  p = myproc();
+  if(p && p->state == RUNNING) {
+    p->ticks++;
+    p->q_ticks++;
+    p->tick_history[p->priority]++;
+    
+    // Define time limits for each priority: {8, 16, 32, 64}
+    int limit = 8;
+    if(p->priority == 1) limit = 16;
+    if(p->priority == 2) limit = 32;
+    if(p->priority == 3) limit = 64;
+
+    // Demotion logic: If we used up our time slice
+    if(p->q_ticks >= limit) {
+       if(p->priority < 3) {     // If not at the bottom
+         p->priority++;          // Demote
+       }
+       p->q_ticks = 0;           // Reset quantum usage
+    }
+  }
+  
+  // 2. Update waiting processes (Aging)
+  for(p = proc; p < &proc[NPROC]; p++){
+    if(p->state == RUNNABLE){
+      p->wait_time++;
+      
+      // Starvation prevention: Boost if waited too long
+      if(p->wait_time > 100){ 
+        p->priority = 0;         // Boost to top priority
+        p->wait_time = 0;        // Reset wait time
+        p->q_ticks = 0;          // Reset quantum
+      }
+    }
   }
 }
